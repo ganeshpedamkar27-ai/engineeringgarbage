@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Vault Drop — Personal File Showcase</title>
+  <title>yooooooooo this is a DUSTBIN!</title>
   <style>
     :root {
       --bg: #0b0f19;
@@ -14,7 +14,6 @@
       --muted: #94a3b8;
       --accent: #38bdf8;
       --accent-2: #6366f1;
-      --danger: #ef4444;
     }
     * { box-sizing: border-box; }
     body {
@@ -39,12 +38,14 @@
     }
     .hero h1 { margin: 0 0 6px; font-size: 1.8rem; letter-spacing: -0.02em; }
     .hero p { margin: 0; color: var(--muted); font-size: 0.95rem; }
+    .hero-right { display: flex; gap: 10px; align-items: center; }
     .config {
-      display: grid;
+      display: none;
       grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)) auto;
       gap: 10px;
       margin-bottom: 18px;
     }
+    .config.open { display: grid; }
     input, button {
       border-radius: 10px;
       border: 1px solid var(--border);
@@ -72,11 +73,13 @@
       border: 1px solid var(--border);
       color: var(--text);
       font-weight: 600;
+      cursor: pointer;
     }
     .btn-del {
       background: rgba(239, 68, 68, 0.16);
       border: 1px solid rgba(239, 68, 68, 0.45);
       color: #fca5a5;
+      cursor: pointer;
     }
     .drop {
       border: 2px dashed var(--border);
@@ -111,12 +114,7 @@
       overflow: hidden;
     }
     .thumb-box img { width: 100%; height: 100%; object-fit: cover; }
-    .ext-pill {
-      font-weight: 800;
-      letter-spacing: 0.08em;
-      color: var(--accent);
-      font-size: 1.2rem;
-    }
+    .ext-pill { font-weight: 800; letter-spacing: 0.08em; color: var(--accent); font-size: 1.2rem; }
     .card-body { padding: 14px; display: flex; flex-direction: column; gap: 8px; flex: 1; }
     .name { font-weight: 700; word-break: break-word; font-size: 0.95rem; }
     .meta { color: var(--muted); font-size: 0.8rem; }
@@ -128,21 +126,24 @@
   <div class="wrap">
     <section class="hero">
       <div>
-        <h1>Personal File Showcase</h1>
-        <p>Upload photos & files to <code>files/</code>, browse with dates, download, or delete.</p>
+        <h1>yooooooooo this is a DUSTBIN!</h1>
+        <p>Drop files & photos into <code>files/</code>, view dates, download, or delete.</p>
       </div>
-      <div id="countBadge" class="btn btn-ghost">0 items</div>
+      <div class="hero-right">
+        <div id="countBadge" class="btn btn-ghost">0 items</div>
+        <button class="btn-ghost" type="button" onclick="toggleConfig()" title="Token & repo settings">⚙</button>
+      </div>
     </section>
 
-    <div class="config">
-      <input id="owner" placeholder="GitHub owner (e.g. ganeshpedamkar27-ai)" />
-      <input id="repo" placeholder="Repo name" />
-      <input id="token" type="password" placeholder="Fine-grained token (saved locally)" />
+    <div class="config" id="configBox">
+      <input id="owner" placeholder="Owner" />
+      <input id="repo" placeholder="Repo" />
+      <input id="token" type="password" placeholder="Token (saved in this browser)" />
       <button class="btn" type="button" onclick="saveConfig()">Save</button>
     </div>
 
     <div class="drop" id="drop">
-      <p style="margin:0 0 12px;">Drag & drop files or photos here to commit them to GitHub</p>
+      <p style="margin:0 0 12px;">Drag & drop files or photos here</p>
       <input type="file" id="fileInput" multiple hidden />
       <button class="btn" type="button" onclick="document.getElementById('fileInput').click()">Select Files</button>
       <div class="status" id="status"></div>
@@ -153,19 +154,26 @@
 
   <script>
     const FOLDER = 'files';
+    const DEFAULT_OWNER = 'ganeshpedamkar27-ai';
+    const DEFAULT_REPO = 'engineeringgarbage';
     const IMG_EXT = new Set(['jpg','jpeg','png','gif','webp','bmp','svg','avif']);
     const el = id => document.getElementById(id);
 
     const getCfg = () => ({
-      owner: localStorage.getItem('vd_owner') || 'ganeshpedamkar27-ai',
-      repo: localStorage.getItem('vd_repo') || '',
+      owner: localStorage.getItem('vd_owner') || DEFAULT_OWNER,
+      repo: localStorage.getItem('vd_repo') || DEFAULT_REPO,
       token: localStorage.getItem('vd_token') || ''
     });
 
+    function toggleConfig() {
+      el('configBox').classList.toggle('open');
+    }
+
     function saveConfig() {
-      localStorage.setItem('vd_owner', el('owner').value.trim());
-      localStorage.setItem('vd_repo', el('repo').value.trim());
+      localStorage.setItem('vd_owner', el('owner').value.trim() || DEFAULT_OWNER);
+      localStorage.setItem('vd_repo', el('repo').value.trim() || DEFAULT_REPO);
       if (el('token').value.trim()) localStorage.setItem('vd_token', el('token').value.trim());
+      toggleConfig();
       loadFiles();
     }
 
@@ -179,27 +187,37 @@
       r.readAsDataURL(file);
     });
 
+    function authHeaders(token) {
+      return token
+        ? { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }
+        : { 'Content-Type': 'application/json' };
+    }
+
     async function loadFiles() {
-      const { owner, repo } = getCfg();
-      if (!owner || !repo) {
-        el('grid').innerHTML = '<p style="color:var(--muted)">Set your repo name above and click Save.</p>';
-        return;
-      }
+      const { owner, repo, token } = getCfg();
+      const headers = token ? { Authorization: `Bearer ${token}` } : {};
+      const res = await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/${FOLDER}?t=${Date.now()}`, { headers });
 
-      const res = await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/${FOLDER}`);
       if (!res.ok) {
-        el('grid').innerHTML = `<p style="color:var(--muted)">Could not load <code>${FOLDER}/</code> (${res.status}).</p>`;
+        el('grid').innerHTML = `<p style="color:var(--muted)">Could not list <code>${FOLDER}/</code> (${res.status}). Check if <code>${FOLDER}/</code> exists in <code>${owner}/${repo}</code>.</p>`;
         return;
       }
 
-      const files = (await res.json()).filter(f => f.type === 'file' && f.name !== '.gitkeep');
+      const raw = await res.json();
+      const files = (Array.isArray(raw) ? raw : []).filter(f => f.type === 'file' && f.name !== '.gitkeep');
       el('countBadge').textContent = `${files.length} ${files.length === 1 ? 'item' : 'items'}`;
+
+      if (!files.length) {
+        el('grid').innerHTML = '<p style="color:var(--muted)">Dustbin is empty.</p>';
+        return;
+      }
 
       const withDates = await Promise.all(files.map(async f => {
         let date = '';
         try {
-          const c = await fetch(`https://api.github.com/repos/${owner}/${repo}/commits?path=${encodeURIComponent(f.path)}&per_page=1`);
-          date = (await c.json())[0]?.commit?.committer?.date || '';
+          const c = await fetch(`https://api.github.com/repos/${owner}/${repo}/commits?path=${encodeURIComponent(f.path)}&per_page=1`, { headers });
+          const j = await c.json();
+          date = j[0]?.commit?.committer?.date || '';
         } catch {}
         return { ...f, date };
       }));
@@ -220,7 +238,7 @@
               <div class="meta">${f.date ? new Date(f.date).toLocaleString() : 'No commit date'} · ${fmtSize(f.size)}</div>
               <div class="actions">
                 <a class="btn" href="${f.download_url}" download="${esc(f.name)}">Download</a>
-                <button class="btn btn-del" type="button" onclick="removeFile('${esc(f.path)}','${f.sha}')">Delete</button>
+                <button class="btn-del" type="button" onclick="removeFile('${esc(f.path)}','${f.sha}')">Delete</button>
               </div>
             </div>
           </article>`;
@@ -229,7 +247,11 @@
 
     async function uploadFiles(list) {
       const { owner, repo, token } = getCfg();
-      if (!token) { el('status').textContent = 'Paste a fine-grained GitHub token first to upload.'; return; }
+      if (!token) {
+        toggleConfig();
+        el('status').textContent = 'Click ⚙ and paste your token once to enable uploads.';
+        return;
+      }
       const files = Array.from(list || []);
       for (let i = 0; i < files.length; i++) {
         const file = files[i];
@@ -245,26 +267,29 @@
         const content = await toBase64(file);
         const put = await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/${path}`, {
           method: 'PUT',
-          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+          headers: authHeaders(token),
           body: JSON.stringify({ message: `Upload ${file.name}`, content, ...(sha ? { sha } : {}) })
         });
         if (!put.ok) { el('status').textContent = `Upload failed (${put.status}).`; return; }
       }
       el('status').textContent = `Uploaded ${files.length} file(s).`;
       el('fileInput').value = '';
-      loadFiles();
+      setTimeout(loadFiles, 800);
     }
 
     async function removeFile(path, sha) {
       const { owner, repo, token } = getCfg();
-      if (!token) { el('status').textContent = 'Paste a token to delete files.'; return; }
+      if (!token) { toggleConfig(); el('status').textContent = 'Click ⚙ and paste your token to delete.'; return; }
       if (!confirm(`Delete ${path}?`)) return;
       const del = await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/${path}`, {
         method: 'DELETE',
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        headers: authHeaders(token),
         body: JSON.stringify({ message: `Delete ${path}`, sha })
       });
-      if (del.ok) loadFiles();
+      if (del.ok) {
+        el('status').textContent = 'Deleted.';
+        setTimeout(loadFiles, 800);
+      }
     }
 
     const cfg = getCfg();
