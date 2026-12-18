@@ -1,3 +1,4 @@
+```html
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -156,6 +157,7 @@
     const FOLDER = 'files';
     const DEFAULT_OWNER = 'ganeshpedamkar27-ai';
     const DEFAULT_REPO = 'engineeringgarbage';
+    const DELETE_PIN = '2727';
     const IMG_EXT = new Set(['jpg','jpeg','png','gif','webp','bmp','svg','avif']);
     const el = id => document.getElementById(id);
 
@@ -278,9 +280,20 @@
     }
 
     async function removeFile(path, sha) {
+      const pin = prompt('Enter delete PIN:');
+      if (pin !== DELETE_PIN) {
+        el('status').textContent = 'Wrong PIN. Delete cancelled.';
+        return;
+      }
+
       const { owner, repo, token } = getCfg();
-      if (!token) { toggleConfig(); el('status').textContent = 'Click ⚙ and paste your token to delete.'; return; }
+      if (!token) {
+        toggleConfig();
+        el('status').textContent = 'Click ⚙ and paste your token to delete.';
+        return;
+      }
       if (!confirm(`Delete ${path}?`)) return;
+
       const del = await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/${path}`, {
         method: 'DELETE',
         headers: authHeaders(token),
