@@ -185,44 +185,6 @@
     .muted { color: var(--muted); }
     .row-actions { display: flex; gap: 8px; }
     .chk { width: 17px; height: 17px; accent-color: var(--accent); cursor: pointer; }
-    .grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-      gap: 16px;
-    }
-    .card {
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      overflow: hidden;
-      display: flex;
-      flex-direction: column;
-      position: relative;
-    }
-    .card-chk {
-      position: absolute;
-      top: 10px;
-      left: 10px;
-      z-index: 2;
-      background: rgba(11, 15, 25, 0.78);
-      border-radius: 6px;
-      padding: 4px;
-      display: flex;
-    }
-    .thumb-box {
-      height: 155px;
-      background: var(--panel-2);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      overflow: hidden;
-    }
-    .thumb-box img { width: 100%; height: 100%; object-fit: cover; }
-    .card-body { padding: 14px; display: flex; flex-direction: column; gap: 8px; flex: 1; }
-    .name { font-weight: 700; word-break: break-word; font-size: 0.95rem; }
-    .meta { color: var(--muted); font-size: 0.8rem; }
-    .actions { display: flex; gap: 8px; margin-top: auto; padding-top: 6px; }
-    .actions > * { flex: 1; }
   </style>
 </head>
 <body>
@@ -247,7 +209,7 @@
     </div>
 
     <div class="drop" id="drop">
-      <p style="margin:0 0 12px;">Upload all types of files into this digital dustbin and access from anywhere.</p>
+      <p style="margin:0 0 12px;">UPLOAD HERE</p>
       <input type="file" id="fileInput" multiple hidden />
       <button class="btn" type="button" id="selectBtn">Select Files</button>
       <div class="status" id="status"></div>
@@ -283,12 +245,6 @@
         </tbody>
       </table>
     </div>
-
-    <div class="section-head">
-      <h2>Gallery View (Images Only)</h2>
-      <span class="muted" id="galleryCount">0 images</span>
-    </div>
-    <div class="grid" id="grid"></div>
   </div>
 
   <script>
@@ -423,14 +379,12 @@
         res = await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/${FOLDER}?t=${Date.now()}`, { headers });
       } catch {
         el('listBody').innerHTML = `<tr><td colspan="6" class="muted">Network error loading files.</td></tr>`;
-        el('grid').innerHTML = '';
         return;
       }
 
       if (!res.ok) {
         const msg = `Could not list ${FOLDER}/ (${res.status}). Check if ${FOLDER}/ exists in ${owner}/${repo}.`;
         el('listBody').innerHTML = `<tr><td colspan="6" class="muted">${esc(msg)}</td></tr>`;
-        el('grid').innerHTML = '';
         return;
       }
 
@@ -445,8 +399,6 @@
 
       if (!files.length) {
         el('listBody').innerHTML = `<tr><td colspan="6" class="muted">Dustbin is empty.</td></tr>`;
-        el('grid').innerHTML = '<p class="muted">No image files in the dustbin.</p>';
-        el('galleryCount').textContent = '0 images';
         syncSelectionUI([]);
         return;
       }
@@ -502,32 +454,6 @@
             </td>
           </tr>`;
       }).join('');
-
-      const images = withDates.filter(f => isImageFile(f.name));
-      el('galleryCount').textContent = `${images.length} ${images.length === 1 ? 'image' : 'images'}`;
-      el('grid').innerHTML = images.length
-        ? images.map(f => {
-            const dateText = f.date ? new Date(f.date).toLocaleString() : 'No commit date';
-            const checked = selectedMap.has(f.path) ? 'checked' : '';
-            return `
-              <article class="card">
-                <label class="card-chk">
-                  <input type="checkbox" class="chk" data-select-path="${esc(f.path)}" data-sha="${esc(f.sha)}" ${checked} />
-                </label>
-                <div class="thumb-box">
-                  <img src="${f.download_url}" loading="lazy" decoding="async" alt="${esc(f.name)}" />
-                </div>
-                <div class="card-body">
-                  <div class="name">${esc(f.name)}</div>
-                  <div class="meta">${esc(dateText)} · ${fmtSize(f.size)}</div>
-                  <div class="actions">
-                    <a class="btn" href="${f.download_url}" download="${esc(f.name)}">Download</a>
-                    <button class="btn-del" type="button" data-action="delete" data-path="${esc(f.path)}" data-sha="${esc(f.sha)}">Delete</button>
-                  </div>
-                </div>
-              </article>`;
-          }).join('')
-        : '<p class="muted">No image files in the dustbin.</p>';
 
       syncSelectionUI(withDates.map(f => f.path));
     }
@@ -679,9 +605,7 @@
     }
 
     el('listBody').addEventListener('change', handleSelectionChange);
-    el('grid').addEventListener('change', handleSelectionChange);
     el('listBody').addEventListener('click', handleActionClick);
-    el('grid').addEventListener('click', handleActionClick);
 
     el('selectAllChk').addEventListener('change', e => {
       const checkboxes = Array.from(document.querySelectorAll('#listBody [data-select-path]'));
