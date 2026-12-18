@@ -74,6 +74,7 @@
       border-radius: 10px;
       font-size: 0.85rem;
     }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
     .btn-ghost {
       background: var(--panel-2);
       border: 1px solid var(--border);
@@ -209,7 +210,7 @@
     </div>
 
     <div class="drop" id="drop">
-      <p style="margin:0 0 12px;">UPLOAD HERE</p>
+      <p style="margin:0 0 12px;">Upload all types of files into this digital dustbin and access from anywhere.</p>
       <input type="file" id="fileInput" multiple hidden />
       <button class="btn" type="button" id="selectBtn">Select Files</button>
       <div class="status" id="status"></div>
@@ -224,6 +225,7 @@
           <input type="checkbox" class="chk" id="selectAllChk" />
           <span>Select All</span>
         </label>
+        <button class="btn" type="button" id="downloadSelectedBtn" disabled>Download Selected (0)</button>
         <button class="btn-del" type="button" id="deleteSelectedBtn" disabled>Delete Selected (0)</button>
       </div>
       <button class="btn-ghost" type="button" id="refreshBtn">↻ Refresh</button>
@@ -258,7 +260,7 @@
     const IMG_EXT = new Set(['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'svg', 'avif']);
 
     const el = id => document.getElementById(id);
-    const selectedMap = new Map(); // path -> sha
+    const selectedMap = new Map(); // path -> { sha, downloadUrl, name }
 
     const getCfg = () => ({
       owner: localStorage.getItem('vd_owner') || DEFAULT_OWNER,
@@ -281,7 +283,7 @@
     }
 
     function requirePin(actionLabel) {
-      const pin = prompt(`Enter PIN (${ACCESS_PIN}) to ${actionLabel}:`);
+      const pin = prompt(`Enter PIN to ${actionLabel}:`);
       if (pin !== ACCESS_PIN) {
         setStatus(`Wrong PIN. ${actionLabel} cancelled.`, 'err');
         return false;
@@ -359,9 +361,12 @@
 
     function syncSelectionUI(allPaths = []) {
       const count = selectedMap.size;
-      const btn = el('deleteSelectedBtn');
-      btn.disabled = count === 0;
-      btn.textContent = `Delete Selected (${count})`;
+      const delBtn = el('deleteSelectedBtn');
+      const dlBtn = el('downloadSelectedBtn');
+      delBtn.disabled = count === 0;
+      dlBtn.disabled = count === 0;
+      delBtn.textContent = `Delete Selected (${count})`;
+      dlBtn.textContent = `Download Selected (${count})`;
 
       const selectAll = el('selectAllChk');
       selectAll.checked = allPaths.length > 0 && allPaths.every(p => selectedMap.has(p));
@@ -392,9 +397,11 @@
       const files = (Array.isArray(raw) ? raw : []).filter(f => f.type === 'file' && f.name !== '.gitkeep');
       el('countBadge').textContent = `${files.length} ${files.length === 1 ? 'item' : 'items'}`;
 
-      const validPaths = new Set(files.map(f => f.path));
+      const fileByPath = new Map(files.map(f => [f.path, f]));
       for (const key of Array.from(selectedMap.keys())) {
-        if (!validPaths.has(key)) selectedMap.delete(key);
+        const latest = fileByPath.get(key);
+        if (!latest) selectedMap.delete(key);
+        else selectedMap.set(key, { sha: latest.sha, downloadUrl: latest.download_url, name: latest.name });
       }
 
       if (!files.length) {
@@ -441,7 +448,7 @@
 
         return `
           <tr>
-            <td><input type="checkbox" class="chk" data-select-path="${esc(f.path)}" data-sha="${esc(f.sha)}" ${checked} /></td>
+            <td><input type="checkbox" class="chk" data-select-path="${esc(f.path)}" data-sha="${esc(f.sha)}" data-url="${esc(f.download_url)}" data-name="${esc(f.name)}" ${checked} /></td>
             <td><div class="table-thumb">${preview}</div></td>
             <td class="file-name-cell">${esc(f.name)}</td>
             <td class="muted">${esc(dateText)}</td>
@@ -539,6 +546,47 @@
       }
     }
 
+    async function downloadSelectedFiles() {
+      const items = Array.from(selectedMap.values());
+      if (!items.length) return;
+
+      const { token } = getCfg();
+      let started = 0;
+
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        setStatus(`Downloading ${i + 1}/${items.length}: ${item.name}...`);
+        try {
+          const headers = token ? { Authorization: `Bearer ${token}` } : {};
+          const res = await fetch(item.downloadUrl, { headers });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const blob = await res.blob();
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = item.name;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1500);
+          started++;
+          await new Promise(r => setTimeout(r, 200));
+        } catch {
+          const a = document.createElement('a');
+          a.href = item.downloadUrl;
+          a.download = item.name;
+          a.target = '_blank';
+          a.rel = 'noopener';
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          started++;
+        }
+      }
+
+      setStatus(`Started download for ${started} selected file(s).`, 'ok');
+    }
+
     async function deletePaths(entries) {
       if (!entries.length) return;
       if (!requirePin(`delete ${entries.length} file(s)`)) return;
@@ -591,8 +639,15 @@
       const chk = e.target.closest('[data-select-path]');
       if (!chk) return;
       const path = chk.dataset.selectPath;
-      if (chk.checked) selectedMap.set(path, chk.dataset.sha);
-      else selectedMap.delete(path);
+      if (chk.checked) {
+        selectedMap.set(path, {
+          sha: chk.dataset.sha,
+          downloadUrl: chk.dataset.url,
+          name: chk.dataset.name
+        });
+      } else {
+        selectedMap.delete(path);
+      }
 
       const allPaths = Array.from(document.querySelectorAll('#listBody [data-select-path]')).map(i => i.dataset.selectPath);
       syncSelectionUI(allPaths);
@@ -611,13 +666,21 @@
       const checkboxes = Array.from(document.querySelectorAll('#listBody [data-select-path]'));
       selectedMap.clear();
       if (e.target.checked) {
-        for (const chk of checkboxes) selectedMap.set(chk.dataset.selectPath, chk.dataset.sha);
+        for (const chk of checkboxes) {
+          selectedMap.set(chk.dataset.selectPath, {
+            sha: chk.dataset.sha,
+            downloadUrl: chk.dataset.url,
+            name: chk.dataset.name
+          });
+        }
       }
       syncSelectionUI(checkboxes.map(c => c.dataset.selectPath));
     });
 
+    el('downloadSelectedBtn').addEventListener('click', downloadSelectedFiles);
+
     el('deleteSelectedBtn').addEventListener('click', () => {
-      const entries = Array.from(selectedMap.entries()).map(([path, sha]) => ({ path, sha }));
+      const entries = Array.from(selectedMap.entries()).map(([path, meta]) => ({ path, sha: meta.sha }));
       deletePaths(entries);
     });
 
