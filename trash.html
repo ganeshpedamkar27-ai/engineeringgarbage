@@ -123,6 +123,21 @@
       background: rgba(239, 68, 68, 0.12);
       color: var(--err);
     }
+    .dl-confirm {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+      padding: 12px 16px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      font-size: 0.9rem;
+    }
+    .dl-confirm.show { display: flex; }
+    .dl-confirm-actions { display: flex; gap: 8px; }
     .status { margin-top: 12px; color: var(--accent); font-size: 0.9rem; min-height: 20px; }
     .status.ok { color: var(--ok); }
     .status.err { color: var(--err); }
@@ -230,6 +245,15 @@
       </div>
       <button class="btn-ghost" type="button" id="refreshBtn">↻ Refresh</button>
     </div>
+
+    <div class="dl-confirm" id="dlConfirmBox">
+      <span id="dlConfirmText"></span>
+      <div class="dl-confirm-actions">
+        <button class="btn" type="button" id="confirmDownloadYes">Yes, download</button>
+        <button class="btn-ghost" type="button" id="confirmDownloadNo">No</button>
+      </div>
+    </div>
+
     <div class="list-wrap">
       <table>
         <thead>
@@ -260,7 +284,8 @@
     const IMG_EXT = new Set(['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'svg', 'avif']);
 
     const el = id => document.getElementById(id);
-    const selectedMap = new Map(); // path -> { sha, downloadUrl, name }
+    const filesCache = new Map(); // path -> GitHub file item (single source of truth)
+    const selectedPaths = new Set(); // path strings only (no duplicated metadata)
 
     const getCfg = () => ({
       owner: localStorage.getItem('vd_owner') || DEFAULT_OWNER,
@@ -269,6 +294,8 @@
     });
 
     const isImageFile = name => IMG_EXT.has((name.split('.').pop() || '').toLowerCase());
+    const contentsUrl = (owner, repo, path) =>
+      `https://api.github.com/repos/${owner}/${repo}/contents/${encodeURIComponent(path).replace(/%2F/g, '/')}`;
 
     function setStatus(msg, type = '') {
       const s = el('status');
@@ -291,18 +318,21 @@
       return true;
     }
 
-    function toggleConfig() {
+    function openConfig() {
       const box = el('configBox');
-      if (box.classList.contains('open')) {
-        box.classList.remove('open');
-        return;
-      }
+      if (box.classList.contains('open')) return;
       if (!requirePin('access token & repo settings')) return;
       const cfg = getCfg();
       el('owner').value = cfg.owner;
       el('repo').value = cfg.repo;
       el('token').value = cfg.token;
       box.classList.add('open');
+    }
+
+    function toggleConfig() {
+      const box = el('configBox');
+      if (box.classList.contains('open')) box.classList.remove('open');
+      else openConfig();
     }
 
     function saveConfig() {
@@ -331,8 +361,6 @@
       '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
     }[c]));
 
-    const encodeRepoPath = path => encodeURIComponent(path).replace(/%2F/g, '/');
-
     const toBase64 = file => new Promise((res, rej) => {
       const r = new FileReader();
       r.onload = () => res(String(r.result).split(',')[1]);
@@ -359,8 +387,12 @@
         : { 'Content-Type': 'application/json' };
     }
 
-    function syncSelectionUI(allPaths = []) {
-      const count = selectedMap.size;
+    function hideDownloadConfirm() {
+      el('dlConfirmBox').classList.remove('show');
+    }
+
+    function syncSelectionUI() {
+      const count = selectedPaths.size;
       const delBtn = el('deleteSelectedBtn');
       const dlBtn = el('downloadSelectedBtn');
       delBtn.disabled = count === 0;
@@ -368,12 +400,14 @@
       delBtn.textContent = `Delete Selected (${count})`;
       dlBtn.textContent = `Download Selected (${count})`;
 
-      const selectAll = el('selectAllChk');
-      selectAll.checked = allPaths.length > 0 && allPaths.every(p => selectedMap.has(p));
+      const total = filesCache.size;
+      el('selectAllChk').checked = total > 0 && count === total;
 
       document.querySelectorAll('[data-select-path]').forEach(chk => {
-        chk.checked = selectedMap.has(chk.dataset.selectPath);
+        chk.checked = selectedPaths.has(chk.dataset.selectPath);
       });
+
+      if (count === 0) hideDownloadConfirm();
     }
 
     async function loadFiles() {
@@ -397,16 +431,15 @@
       const files = (Array.isArray(raw) ? raw : []).filter(f => f.type === 'file' && f.name !== '.gitkeep');
       el('countBadge').textContent = `${files.length} ${files.length === 1 ? 'item' : 'items'}`;
 
-      const fileByPath = new Map(files.map(f => [f.path, f]));
-      for (const key of Array.from(selectedMap.keys())) {
-        const latest = fileByPath.get(key);
-        if (!latest) selectedMap.delete(key);
-        else selectedMap.set(key, { sha: latest.sha, downloadUrl: latest.download_url, name: latest.name });
+      filesCache.clear();
+      for (const f of files) filesCache.set(f.path, f);
+      for (const path of Array.from(selectedPaths)) {
+        if (!filesCache.has(path)) selectedPaths.delete(path);
       }
 
       if (!files.length) {
         el('listBody').innerHTML = `<tr><td colspan="6" class="muted">Dustbin is empty.</td></tr>`;
-        syncSelectionUI([]);
+        syncSelectionUI();
         return;
       }
 
@@ -444,11 +477,11 @@
           ? `<img src="${f.download_url}" loading="lazy" decoding="async" alt="${esc(f.name)}" />`
           : `<span class="ext-pill-sm">${esc(ext)}</span>`;
         const dateText = f.date ? new Date(f.date).toLocaleString() : 'No commit date';
-        const checked = selectedMap.has(f.path) ? 'checked' : '';
+        const checked = selectedPaths.has(f.path) ? 'checked' : '';
 
         return `
           <tr>
-            <td><input type="checkbox" class="chk" data-select-path="${esc(f.path)}" data-sha="${esc(f.sha)}" data-url="${esc(f.download_url)}" data-name="${esc(f.name)}" ${checked} /></td>
+            <td><input type="checkbox" class="chk" data-select-path="${esc(f.path)}" ${checked} /></td>
             <td><div class="table-thumb">${preview}</div></td>
             <td class="file-name-cell">${esc(f.name)}</td>
             <td class="muted">${esc(dateText)}</td>
@@ -456,13 +489,13 @@
             <td>
               <div class="row-actions">
                 <a class="btn" href="${f.download_url}" download="${esc(f.name)}">Download</a>
-                <button class="btn-del" type="button" data-action="delete" data-path="${esc(f.path)}" data-sha="${esc(f.sha)}">Delete</button>
+                <button class="btn-del" type="button" data-action="delete" data-path="${esc(f.path)}">Delete</button>
               </div>
             </td>
           </tr>`;
       }).join('');
 
-      syncSelectionUI(withDates.map(f => f.path));
+      syncSelectionUI();
     }
 
     async function uploadFiles(list) {
@@ -472,7 +505,7 @@
       const { owner, repo, token } = getCfg();
       if (!token) {
         setStatus('Click ⚙ (PIN required) and save your GitHub token to enable uploads.', 'err');
-        toggleConfig();
+        openConfig();
         return;
       }
 
@@ -499,14 +532,13 @@
         setStatus(`Uploading ${i + 1}/${files.length}: ${file.name}...`);
 
         try {
+          const url = contentsUrl(owner, repo, path);
           let sha;
-          const head = await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/${encodeRepoPath(path)}`, {
-            headers: { Authorization: `Bearer ${token}` }
-          });
+          const head = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
           if (head.ok) sha = (await head.json()).sha;
 
           const content = await toBase64(file);
-          const put = await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/${encodeRepoPath(path)}`, {
+          const put = await fetch(url, {
             method: 'PUT',
             headers: authHeaders(token),
             body: JSON.stringify({
@@ -546,8 +578,18 @@
       }
     }
 
+    function promptDownloadSelected() {
+      const count = selectedPaths.size;
+      if (!count) return;
+      el('dlConfirmText').textContent = `You are downloading ${count} ${count === 1 ? 'file' : 'files'}.`;
+      el('dlConfirmBox').classList.add('show');
+    }
+
     async function downloadSelectedFiles() {
-      const items = Array.from(selectedMap.values());
+      hideDownloadConfirm();
+      const items = Array.from(selectedPaths)
+        .map(path => filesCache.get(path))
+        .filter(Boolean);
       if (!items.length) return;
 
       const { token } = getCfg();
@@ -558,7 +600,7 @@
         setStatus(`Downloading ${i + 1}/${items.length}: ${item.name}...`);
         try {
           const headers = token ? { Authorization: `Bearer ${token}` } : {};
-          const res = await fetch(item.downloadUrl, { headers });
+          const res = await fetch(item.download_url, { headers });
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           const blob = await res.blob();
           const url = URL.createObjectURL(blob);
@@ -573,7 +615,7 @@
           await new Promise(r => setTimeout(r, 200));
         } catch {
           const a = document.createElement('a');
-          a.href = item.downloadUrl;
+          a.href = item.download_url;
           a.download = item.name;
           a.target = '_blank';
           a.rel = 'noopener';
@@ -587,16 +629,20 @@
       setStatus(`Started download for ${started} selected file(s).`, 'ok');
     }
 
-    async function deletePaths(entries) {
+    async function deletePaths(paths) {
+      const entries = paths
+        .map(path => ({ path, sha: filesCache.get(path)?.sha }))
+        .filter(e => e.sha);
       if (!entries.length) return;
-      if (!requirePin(`delete ${entries.length} file(s)`)) return;
 
       const { owner, repo, token } = getCfg();
       if (!token) {
-        setStatus('Click ⚙ (PIN required) and save your token to delete.', 'err');
-        toggleConfig();
+        setStatus('Save your GitHub token in settings before deleting.', 'err');
+        openConfig();
         return;
       }
+
+      if (!requirePin(`delete ${entries.length} file(s)`)) return;
 
       const previewNames = entries.slice(0, 5).map(e => e.path.split('/').pop()).join(', ');
       const extra = entries.length > 5 ? ` and ${entries.length - 5} more` : '';
@@ -608,15 +654,16 @@
 
       for (const { path, sha } of entries) {
         try {
-          const del = await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/${encodeRepoPath(path)}`, {
+          const del = await fetch(contentsUrl(owner, repo, path), {
             method: 'DELETE',
             headers: authHeaders(token),
             body: JSON.stringify({ message: `Delete ${path}`, sha })
           });
           if (del.ok) {
             okCount++;
-            selectedMap.delete(path);
-            if (sha && cache[sha]) delete cache[sha];
+            selectedPaths.delete(path);
+            filesCache.delete(path);
+            if (cache[sha]) delete cache[sha];
           } else {
             failCount++;
           }
@@ -635,53 +682,34 @@
       setTimeout(loadFiles, 800);
     }
 
-    function handleSelectionChange(e) {
+    el('listBody').addEventListener('change', e => {
       const chk = e.target.closest('[data-select-path]');
       if (!chk) return;
-      const path = chk.dataset.selectPath;
-      if (chk.checked) {
-        selectedMap.set(path, {
-          sha: chk.dataset.sha,
-          downloadUrl: chk.dataset.url,
-          name: chk.dataset.name
-        });
-      } else {
-        selectedMap.delete(path);
-      }
-
-      const allPaths = Array.from(document.querySelectorAll('#listBody [data-select-path]')).map(i => i.dataset.selectPath);
-      syncSelectionUI(allPaths);
-    }
-
-    function handleActionClick(e) {
-      const btn = e.target.closest('[data-action="delete"]');
-      if (!btn) return;
-      deletePaths([{ path: btn.dataset.path, sha: btn.dataset.sha }]);
-    }
-
-    el('listBody').addEventListener('change', handleSelectionChange);
-    el('listBody').addEventListener('click', handleActionClick);
-
-    el('selectAllChk').addEventListener('change', e => {
-      const checkboxes = Array.from(document.querySelectorAll('#listBody [data-select-path]'));
-      selectedMap.clear();
-      if (e.target.checked) {
-        for (const chk of checkboxes) {
-          selectedMap.set(chk.dataset.selectPath, {
-            sha: chk.dataset.sha,
-            downloadUrl: chk.dataset.url,
-            name: chk.dataset.name
-          });
-        }
-      }
-      syncSelectionUI(checkboxes.map(c => c.dataset.selectPath));
+      if (chk.checked) selectedPaths.add(chk.dataset.selectPath);
+      else selectedPaths.delete(chk.dataset.selectPath);
+      syncSelectionUI();
     });
 
-    el('downloadSelectedBtn').addEventListener('click', downloadSelectedFiles);
+    el('listBody').addEventListener('click', e => {
+      const btn = e.target.closest('[data-action="delete"]');
+      if (!btn) return;
+      deletePaths([btn.dataset.path]);
+    });
+
+    el('selectAllChk').addEventListener('change', e => {
+      selectedPaths.clear();
+      if (e.target.checked) {
+        for (const path of filesCache.keys()) selectedPaths.add(path);
+      }
+      syncSelectionUI();
+    });
+
+    el('downloadSelectedBtn').addEventListener('click', promptDownloadSelected);
+    el('confirmDownloadYes').addEventListener('click', downloadSelectedFiles);
+    el('confirmDownloadNo').addEventListener('click', hideDownloadConfirm);
 
     el('deleteSelectedBtn').addEventListener('click', () => {
-      const entries = Array.from(selectedMap.entries()).map(([path, meta]) => ({ path, sha: meta.sha }));
-      deletePaths(entries);
+      deletePaths(Array.from(selectedPaths));
     });
 
     el('settingsBtn').addEventListener('click', toggleConfig);
