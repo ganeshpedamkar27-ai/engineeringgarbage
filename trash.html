@@ -635,13 +635,15 @@
         .filter(e => e.sha);
       if (!entries.length) return;
 
+      // 1. Trigger the delete PIN prompt first
+      if (!requirePin(`delete ${entries.length} file(s)`)) return;
+
+      // 2. Then verify the GitHub token (without triggering the settings PIN)
       const { owner, repo, token } = getCfg();
       if (!token) {
         setStatus('Save your GitHub token in settings (⚙) before deleting.', 'err');
         return;
       }
-
-      if (!requirePin(`delete ${entries.length} file(s)`)) return;
 
       const previewNames = entries.slice(0, 5).map(e => e.path.split('/').pop()).join(', ');
       const extra = entries.length > 5 ? ` and ${entries.length - 5} more` : '';
@@ -680,7 +682,6 @@
       }
       setTimeout(loadFiles, 800);
     }
-
     el('listBody').addEventListener('change', e => {
       const chk = e.target.closest('[data-select-path]');
       if (!chk) return;
