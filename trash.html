@@ -488,7 +488,7 @@
             <td class="muted">${fmtSize(f.size)}</td>
             <td>
               <div class="row-actions">
-                <a class="btn" href="${f.download_url}" download="${esc(f.name)}">Download</a>
+                <button class="btn" type="button" data-action="download" data-path="${esc(f.path)}">Download</button>
                 <button class="btn-del" type="button" data-action="delete" data-path="${esc(f.path)}">Delete</button>
               </div>
             </td>
@@ -585,6 +585,20 @@
       el('dlConfirmBox').classList.add('show');
     }
 
+    async function triggerBlobDownload(item) {
+      const res = await fetch(item.download_url);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = item.name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    }
+
     async function downloadSelectedFiles() {
       hideDownloadConfirm();
       const items = Array.from(selectedPaths)
@@ -592,41 +606,27 @@
         .filter(Boolean);
       if (!items.length) return;
 
-      const { token } = getCfg();
       let started = 0;
+      let failed = 0;
 
       for (let i = 0; i < items.length; i++) {
         const item = items[i];
         setStatus(`Downloading ${i + 1}/${items.length}: ${item.name}...`);
         try {
-          const headers = token ? { Authorization: `Bearer ${token}` } : {};
-          const res = await fetch(item.download_url, { headers });
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          const blob = await res.blob();
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = item.name;
-          document.body.appendChild(a);
-          a.click();
-          a.remove();
-          setTimeout(() => URL.revokeObjectURL(url), 1500);
+          await triggerBlobDownload(item);
           started++;
-          await new Promise(r => setTimeout(r, 200));
-        } catch {
-          const a = document.createElement('a');
-          a.href = item.download_url;
-          a.download = item.name;
-          a.target = '_blank';
-          a.rel = 'noopener';
-          document.body.appendChild(a);
-          a.click();
-          a.remove();
-          started++;
+          await new Promise(r => setTimeout(r, 800));
+        } catch (err) {
+          console.error(`Failed to download ${item.name}:`, err);
+          failed++;
         }
       }
 
-      setStatus(`Started download for ${started} selected file(s).`, 'ok');
+      if (failed === 0) {
+        setStatus(`Started download for ${started} selected file(s).`, 'ok');
+      } else {
+        setStatus(`Downloaded ${started} file(s), ${failed} failed.`, 'err');
+      }
     }
 
     async function deletePaths(paths) {
@@ -682,6 +682,7 @@
       }
       setTimeout(loadFiles, 800);
     }
+
     el('listBody').addEventListener('change', e => {
       const chk = e.target.closest('[data-select-path]');
       if (!chk) return;
@@ -691,9 +692,20 @@
     });
 
     el('listBody').addEventListener('click', e => {
-      const btn = e.target.closest('[data-action="delete"]');
-      if (!btn) return;
-      deletePaths([btn.dataset.path]);
+      const delBtn = e.target.closest('[data-action="delete"]');
+      if (delBtn) {
+        deletePaths([delBtn.dataset.path]);
+        return;
+      }
+      const dlBtn = e.target.closest('[data-action="download"]');
+      if (dlBtn) {
+        const item = filesCache.get(dlBtn.dataset.path);
+        if (!item) return;
+        setStatus(`Downloading ${item.name}...`);
+        triggerBlobDownload(item)
+          .then(() => setStatus(`Downloaded ${item.name}.`, 'ok'))
+          .catch(() => setStatus(`Failed to download ${item.name}.`, 'err'));
+      }
     });
 
     el('selectAllChk').addEventListener('change', e => {
